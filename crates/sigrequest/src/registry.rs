@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::Error;
-use crate::protocol::{RequestState, SignerStatus};
+use crate::protocol::{Field, RequestState, SignerStatus};
 
 /// The most requests the list keeps; the oldest finished ones make room.
 pub const MAX_RECORDS: usize = 500;
@@ -19,7 +19,7 @@ pub const MAX_RECORDS: usize = 500;
 pub const REGISTRY_ENV: &str = "PDFCRAFT_SIGNATURE_REQUESTS";
 
 /// One request this user sent.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Record {
     /// The id the provider chose.
     pub id: String,
@@ -43,6 +43,9 @@ pub struct Record {
     /// Why the last refresh of this request failed; absent when it worked.
     #[serde(default)]
     pub error: Option<String>,
+    /// The signature fields the request has (as sent, or as the provider last reported them).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<Field>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -195,6 +198,7 @@ mod tests {
             updated_at: None,
             open_url: None,
             error: None,
+            fields: Vec::new(),
         }
     }
 

@@ -24,7 +24,7 @@ pub fn submit_and_record(
     pdf: &[u8],
     document: &str,
 ) -> Result<Record, Error> {
-    let submitted = provider.submit(request, pdf)?;
+    let submitted = provider.submit(description, request, pdf)?;
     let mut signers = submitted.signers.clone();
     if signers.is_empty() {
         signers = request
@@ -45,6 +45,7 @@ pub fn submit_and_record(
         updated_at: None,
         open_url: submitted.open_url,
         error: None,
+        fields: request.fields.clone(),
     };
     registry.add(record.clone()).map_err(|e| {
         Error::Io(format!(
@@ -75,6 +76,9 @@ pub fn refresh(provider: &Provider, description: &Description, registry: &Regist
                     }
                     record.updated_at = status.updated_at.or(record.updated_at.take());
                     record.open_url = status.open_url.or(record.open_url.take());
+                    if !status.fields.is_empty() {
+                        record.fields = status.fields;
+                    }
                     record.checked = Some(now());
                     record.error = None;
                 }

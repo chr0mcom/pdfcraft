@@ -886,6 +886,7 @@ impl Automation {
             "form_set_actions" => self.form_set_actions(&a)?,
             "ocr_status" => self.ocr_status()?,
             "sign_request_provider" => self.sign_request_provider()?,
+            "sign_request_pages" => self.sign_request_pages(&a)?,
             "sign_request_submit" => self.sign_request_submit(&a)?,
             "sign_request_list" => self.sign_request_list(&a)?,
             "sign_request_cancel" => self.sign_request_cancel(&a)?,

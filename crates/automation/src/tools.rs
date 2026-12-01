@@ -1621,11 +1621,11 @@ pub fn tools() -> Vec<ToolDef> {
             .ro()
             .cmd("ocr.recognize")
             .with(schema(json!({}), &[])),
-        t("sign_request_provider", "Signature-request provider status", "Whether a signature-request provider is set (the PDFCRAFT_SIGNATURE_PROVIDER environment variable names its program; no tool argument can), and, when it is, what it says about itself: name, version and what it can do (cancel, signing order, drafts). Starts the provider program once to ask, only when one is set. With none set nothing runs.")
+        t("sign_request_provider", "Signature-request provider status", "Whether a signature-request provider is set (the PDFCRAFT_SIGNATURE_PROVIDER environment variable names its program; no tool argument can), and, when it is, what it says about itself: name, version and what it can do (cancel, signing order, drafts, which signature field types it places and whether it places them on rotated pages). Starts the provider program once to ask, only when one is set. With none set nothing runs.")
             .ro()
             .cmd("file.signature_requests")
             .with(schema(json!({}), &[])),
-        t("sign_request_submit", "Request signatures", "File ▸ Request signatures…: send the open document, edits included, to other people for signature through the configured provider. send is required and decides what happens: true invites the signers now (they receive the request from the signing service), false only creates a draft that invites nobody. signers lists each person's name, email and optional signing order (from 1; the same number signs in parallel). Placing signature fields is not part of this: the provider's own service does that. Returns the request (id, state, signers) and remembers it in the list of requests for sign_request_list. A password-protected document is refused. Without a provider set, nothing runs.")
+        t("sign_request_submit", "Request signatures", "File ▸ Request signatures…: send the open document, edits included, to other people for signature through the configured provider. send is required and decides what happens: true invites the signers now (they receive the request from the signing service), false only creates a draft that invites nobody. signers lists each person's name, email and optional signing order (from 1; the same number signs in parallel). fields (optional) places each signer's signature: only when the provider lists the field type (sign_request_provider, capabilities.field_types), and see sign_request_pages for the page frame the rectangles are in. A signer without a field still signs, but without a visible signature the sender placed. Returns the request (id, state, signers) and remembers it in the list of requests for sign_request_list. A password-protected document is refused. Without a provider set, nothing runs.")
             .cmd("file.request_signatures")
             .with(schema(
                 json!({
@@ -1637,9 +1637,23 @@ pub fn tools() -> Vec<ToolDef> {
                         "order": { "type": "integer", "minimum": 1, "description": "Signing order from 1; signers with the same number sign in parallel. Omit for no order." } },
                         "required": ["name", "email"], "additionalProperties": false } },
                     "title": { "type": "string", "maxLength": 200, "description": "The request's title (default: the document's name without .pdf)." },
+                    "fields": { "type": "array", "maxItems": 200, "description": "Signature fields. Each belongs to one signer; a signer may have several, or none.", "items": { "type": "object", "properties": {
+                        "signer": { "type": "integer", "minimum": 0, "description": "Index into signers, counted from 0." },
+                        "type": { "type": "string", "description": "A field type the provider lists (default signature)." },
+                        "page": { "type": "integer", "minimum": 1, "description": "The page, counted from 1." },
+                        "rect": { "type": "object", "description": "PDF points on the page as shown (after rotation), measured from the bottom-left corner of the visible page area, y up. x, y: the lower-left corner; the rectangle must lie inside the page (sign_request_pages).", "properties": {
+                            "x": { "type": "number", "minimum": 0 }, "y": { "type": "number", "minimum": 0 },
+                            "width": { "type": "number", "exclusiveMinimum": 0 }, "height": { "type": "number", "exclusiveMinimum": 0 } },
+                            "required": ["x", "y", "width", "height"], "additionalProperties": false },
+                        "page_rotation": { "type": "integer", "enum": [0, 90, 180, 270], "description": "The page's rotation; optional, the document's own is used (and a different value is refused)." } },
+                        "required": ["signer", "page", "rect"], "additionalProperties": false } },
                 }),
                 &["doc", "send", "signers"],
             )),
+        t("sign_request_pages", "Page frame for signature fields", "The visible area of each page (or of pages) in the frame signature fields use: width and height in PDF points as the page is shown, after its rotation, and the rotation itself. Fields given to sign_request_submit are measured from the bottom-left corner of that area with y up, whatever the page's own boxes or rotation. Starts no provider program.")
+            .ro()
+            .cmd("file.request_signatures")
+            .with(schema(json!({ "doc": doc(), "pages": pages("to describe (default: all)") }), &["doc"])),
         t("sign_request_list", "Signature requests", "File ▸ Signature requests…: the requests sent through the configured provider from this computer, with their state (draft, pending, partially_signed, signed, failed, cancelled) and each signer's. With refresh (default true) the provider is asked about every unfinished request first; a request it can't answer for keeps its last state and carries the reason in error. With refresh false nothing is started and the last known states are returned.")
             .cmd("file.signature_requests")
             .with(schema(json!({ "refresh": { "type": "boolean", "description": "Ask the provider for the current states first (default true)." } }), &[])),

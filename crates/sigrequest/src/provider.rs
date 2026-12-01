@@ -87,16 +87,19 @@ impl Provider {
     }
 
     /// Creates a request for the PDF `pdf`. The document goes to the provider in a private
-    /// temporary file that is removed afterwards.
-    pub fn submit(&self, request: &SubmitRequest, pdf: &[u8]) -> Result<Submitted, Error> {
+    /// temporary file that is removed afterwards. `description` is what the provider said about
+    /// itself: a request that asks for more than it advertised (fields, a field type, a rotated
+    /// page, an order, a draft) is refused here, before a process starts.
+    pub fn submit(&self, description: &Description, request: &SubmitRequest, pdf: &[u8]) -> Result<Submitted, Error> {
         request.validate()?;
+        request.check_against(description)?;
         if !pdf.starts_with(b"%PDF-") {
             return Err(Error::InvalidRequest("the document is not a PDF".into()));
         }
         let dir = TempDir::create()?;
         let path = dir.path().join("document.pdf");
         write_private(&path, pdf)?;
-        let body = json!({
+        let mut body = json!({
             "protocol": PROTOCOL_VERSION,
             "client_token": request.client_token,
             "title": request.title,
@@ -104,6 +107,10 @@ impl Provider {
             "send": request.send,
             "signers": request.signers,
         });
+        // Fields go only when there are some: a provider that predates them never sees the member.
+        if !request.fields.is_empty() {
+            body["fields"] = json!(request.fields);
+        }
         let submitted: Submitted = parse("submit", self.call(Operation::Submit, body)?)?;
         check_id(&submitted.id)?;
         // A provider that invited nobody must not say so, and a draft is never "pending".

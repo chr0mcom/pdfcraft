@@ -131,7 +131,7 @@ impl Draft {
             };
             signers.push(Signer { name: row.name.trim().to_owned(), email: row.email.trim().to_owned(), order });
         }
-        let request = SubmitRequest { client_token: token.to_owned(), title: self.title.trim().to_owned(), send: !self.draft_only, signers };
+        let request = SubmitRequest { client_token: token.to_owned(), title: self.title.trim().to_owned(), send: !self.draft_only, signers, fields: Vec::new() };
         request.validate().map(|()| request).map_err(|e| match e {
             provider::Error::InvalidRequest(message) => message,
             other => other.to_string(),

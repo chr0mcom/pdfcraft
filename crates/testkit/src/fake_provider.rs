@@ -4,8 +4,10 @@
 //!
 //! The folder holds the script's world: `calls.log` (one line per call: operation, then the JSON the host
 //! wrote), `mode` (what the next calls do instead of working: `fail`, `crash`, `garbage`, `flood`, `hang`,
-//! `lie-draft`, `lie-state`, `fetch-not-pdf`), `req-<n>.state` (the state of request `n`) and `signed.pdf`
-//! (what `fetch` hands back).
+//! `lie-draft`, `lie-state`, `fetch-not-pdf`), `req-<n>.state` (the state of request `n`), `req-<n>.fields`
+//! (the `fields` array a `submit` carried, reported back by `status`), `caps` (the capability members
+//! `describe` adds: by default `"field_types":["signature"]`, see [`FakeProvider::set_field_capabilities`])
+//! and `signed.pdf` (what `fetch` hands back).
 
 use std::path::{Path, PathBuf};
 
@@ -31,7 +33,8 @@ esac
 field() { printf '%s' "$input" | grep -o "\"$1\":\"[^\"]*\"" | head -1 | cut -d'"' -f4; }
 case "$op" in
   describe)
-    printf '{"protocol":1,"name":"fake","version":"0.0.1","display_name":"Fake service","capabilities":{"cancel":true,"signing_order":true,"draft":true}}';;
+    caps=$(cat "$DIR/caps" 2>/dev/null || echo ',"field_types":["signature"]')
+    printf '{"protocol":1,"name":"fake","version":"0.0.1","display_name":"Fake service","capabilities":{"cancel":true,"signing_order":true,"draft":true%s}}' "$caps";;
   submit)
     n=$(cat "$DIR/counter" 2>/dev/null || echo 0); n=$((n+1)); echo "$n" > "$DIR/counter"
     path=$(field document_path)
@@ -43,6 +46,7 @@ case "$op" in
     echo "$state" > "$DIR/req-$n.state"
     title=$(field title)
     echo "$title" > "$DIR/req-$n.title"
+    printf '%s' "$input" | sed -n 's/.*"fields":\(\[[^]]*\]\),"protocol".*/\1/p' > "$DIR/req-$n.fields"
     printf '{"id":"req-%s","state":"%s","signers":[],"open_url":"https://service.invalid/requests/req-%s"}' "$n" "$state" "$n";;
   status)
     ids=$(printf '%s' "$input" | sed 's/.*"ids":\[\([^]]*\)\].*/\1/' | tr -d '"' | tr ',' ' ')
@@ -50,7 +54,9 @@ case "$op" in
     for id in $ids; do
       [ -n "$out" ] && out="$out,"
       if [ -f "$DIR/$id.state" ]; then
-        out="$out{\"id\":\"$id\",\"state\":\"$(cat "$DIR/$id.state")\",\"signers\":[{\"name\":\"Ada Example\",\"email\":\"ada@example.org\",\"state\":\"waiting\"}]}"
+        fields=''
+        [ -s "$DIR/$id.fields" ] && fields=",\"fields\":$(cat "$DIR/$id.fields")"
+        out="$out{\"id\":\"$id\",\"state\":\"$(cat "$DIR/$id.state")\",\"signers\":[{\"name\":\"Ada Example\",\"email\":\"ada@example.org\",\"state\":\"waiting\"}]$fields}"
       else
         out="$out{\"id\":\"$id\",\"error\":{\"code\":\"not_found\",\"message\":\"No such request.\"}}"
       fi
@@ -107,6 +113,18 @@ impl FakeProvider {
     /// What the next calls do (see the module docs); empty restores normal work.
     pub fn set_mode(&self, mode: &str) -> std::io::Result<()> {
         std::fs::write(self.dir.join("mode"), mode)
+    }
+
+    /// What `describe` says about fields: the types it places (none: it takes no fields) and whether it
+    /// places them on rotated pages.
+    pub fn set_field_capabilities(&self, types: &[&str], rotated_pages: bool) -> std::io::Result<()> {
+        let list: Vec<String> = types.iter().map(|t| format!("\"{t}\"")).collect();
+        let caps = if types.is_empty() && !rotated_pages {
+            String::new()
+        } else {
+            format!(",\"field_types\":[{}],\"rotated_page_fields\":{rotated_pages}", list.join(","))
+        };
+        std::fs::write(self.dir.join("caps"), caps)
     }
 
     /// Moves request `id` (as `req-1`) to `state`.

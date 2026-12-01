@@ -22,8 +22,9 @@ mod service;
 
 pub use error::Error;
 pub use protocol::{
-    Capabilities, Description, MAX_EMAIL_CHARS, MAX_NAME_CHARS, MAX_SIGNERS, MAX_TITLE_CHARS, PROTOCOL_VERSION, ProviderError, RequestState,
-    RequestStatus, Signer, SignerState, SignerStatus, StatusEntry, SubmitRequest, Submitted, plausible_email, valid_token,
+    Capabilities, Description, FIELD_SIGNATURE, Field, FieldRect, MAX_EMAIL_CHARS, MAX_FIELDS, MAX_NAME_CHARS, MAX_SIGNERS, MAX_TITLE_CHARS,
+    PROTOCOL_VERSION, ProviderError, RequestState, RequestStatus, Signer, SignerState, SignerStatus, StatusEntry, SubmitRequest, Submitted,
+    plausible_email, valid_token,
 };
 pub use provider::{MAX_DOCUMENT_BYTES, PROVIDER_ENV, Provider, configured_program};
 pub use registry::{MAX_RECORDS, REGISTRY_ENV, Record, Registry, default_registry_path, registry_env_path};

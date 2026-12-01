@@ -24,6 +24,10 @@ pub const MAX_SIGNERS: usize = 50;
 pub const MAX_STATUS_IDS: usize = 100;
 /// The longest request id a provider may return, in characters.
 pub const MAX_ID_CHARS: usize = 256;
+/// The most signature fields one request carries.
+pub const MAX_FIELDS: usize = 200;
+/// The field type every provider that places fields knows: a mark where a signer's signature appears.
+pub const FIELD_SIGNATURE: &str = "signature";
 
 /// One person asked to sign.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -126,12 +130,64 @@ pub struct SignerStatus {
 }
 
 /// What a provider can do (`describe`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Capabilities {
     pub cancel: bool,
     pub signing_order: bool,
     pub draft: bool,
+    /// The field types the provider can place; none means it takes no fields at all.
+    pub field_types: Vec<String>,
+    /// Whether the provider can place fields on pages whose `/Rotate` is not 0.
+    pub rotated_page_fields: bool,
+}
+
+impl Capabilities {
+    /// Whether the provider places `kind` fields.
+    pub fn places(&self, kind: &str) -> bool {
+        self.field_types.iter().any(|t| t == kind)
+    }
+}
+
+/// A rectangle on a page in the protocol's frame: PDF points on the page as a viewer shows it
+/// (after `/Rotate`), measured from the bottom-left corner of the visible page area with `y` up.
+/// `x` and `y` are the lower-left corner.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct FieldRect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// A mark where one signer signs.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Field {
+    /// 0-based index into the request's signers.
+    pub signer: usize,
+    /// One of the provider's `field_types`.
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// The page, counted from 1.
+    pub page: u32,
+    pub rect: FieldRect,
+    /// The page's `/Rotate` (0, 90, 180 or 270); the `rect` is already in the visible frame.
+    #[serde(default)]
+    pub page_rotation: u16,
+}
+
+impl Field {
+    /// A signature field.
+    pub fn signature(signer: usize, page: u32, rect: FieldRect, page_rotation: u16) -> Field {
+        Field { signer, kind: FIELD_SIGNATURE.to_owned(), page, rect, page_rotation }
+    }
+}
+
+/// Reads `fields` of a status answer entry by entry: one a newer provider shapes differently is
+/// left out instead of failing the whole answer.
+fn lenient_fields<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<Field>, D::Error> {
+    let raw = Vec::<Value>::deserialize(deserializer).unwrap_or_default();
+    Ok(raw.into_iter().filter_map(|v| serde_json::from_value(v).ok()).collect())
 }
 
 /// A provider's answer to `describe`.
@@ -155,7 +211,7 @@ impl Description {
 }
 
 /// What the user asks for: a request for the document handed over with it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SubmitRequest {
     /// One token per user action, repeated when that action is retried (8 to 128 of `A-Za-z0-9_-`).
     pub client_token: String,
@@ -163,10 +219,12 @@ pub struct SubmitRequest {
     /// `true` invites the signers now; `false` creates a draft.
     pub send: bool,
     pub signers: Vec<Signer>,
+    /// Where each signer signs, in the protocol's frame; empty for none.
+    pub fields: Vec<Field>,
 }
 
 /// A provider's answer to `submit`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Submitted {
     pub id: String,
     pub state: RequestState,
@@ -177,7 +235,7 @@ pub struct Submitted {
 }
 
 /// One request as `status` reports it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RequestStatus {
     pub id: String,
     pub state: RequestState,
@@ -189,6 +247,9 @@ pub struct RequestStatus {
     pub updated_at: Option<String>,
     #[serde(default)]
     pub open_url: Option<String>,
+    /// The fields as the provider holds them, when it says.
+    #[serde(default, deserialize_with = "lenient_fields")]
+    pub fields: Vec<Field>,
 }
 
 /// What a provider says when it refuses or fails; also the error object of the protocol.
@@ -202,7 +263,7 @@ pub struct ProviderError {
 }
 
 /// The answer for one id of a `status` call.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum StatusEntry {
     Status(RequestStatus),
     Failed { id: String, error: ProviderError },
@@ -280,6 +341,73 @@ impl SubmitRequest {
                 return Err(Error::InvalidRequest(format!("{} is listed twice", signer.email)));
             }
         }
+        self.validate_fields()
+    }
+
+    fn validate_fields(&self) -> Result<(), Error> {
+        let bad = |m: String| Err(Error::InvalidRequest(m));
+        if self.fields.len() > MAX_FIELDS {
+            return bad(format!("a request takes at most {MAX_FIELDS} signature fields"));
+        }
+        for (i, f) in self.fields.iter().enumerate() {
+            let n = i + 1;
+            if f.signer >= self.signers.len() {
+                return bad(format!(
+                    "field {n}: signer {} does not exist (the request has {} signers, counted from 0)",
+                    f.signer,
+                    self.signers.len()
+                ));
+            }
+            if f.kind.trim().is_empty() || f.kind.chars().any(char::is_control) {
+                return bad(format!("field {n}: the type is missing"));
+            }
+            if f.page == 0 {
+                return bad(format!("field {n}: pages are counted from 1"));
+            }
+            let r = f.rect;
+            if ![r.x, r.y, r.width, r.height].iter().all(|v| v.is_finite()) || r.x < 0.0 || r.y < 0.0 || r.width <= 0.0 || r.height <= 0.0 {
+                return bad(format!("field {n}: the rectangle needs finite numbers, x and y from 0 and a positive width and height"));
+            }
+            if !matches!(f.page_rotation, 0 | 90 | 180 | 270) {
+                return bad(format!("field {n}: the page rotation is 0, 90, 180 or 270"));
+            }
+        }
+        Ok(())
+    }
+
+    /// Refuses what `description`'s provider did not say it can do: fields at all, a field type it does
+    /// not place, fields on a rotated page. Checked before anything is sent: the provider is never given
+    /// what it did not advertise, and nothing is dropped silently.
+    pub fn check_against(&self, description: &Description) -> Result<(), Error> {
+        let caps = &description.capabilities;
+        for (i, f) in self.fields.iter().enumerate() {
+            let n = i + 1;
+            if !caps.places(&f.kind) {
+                return Err(Error::InvalidRequest(format!(
+                    "field {n}: {} can't place “{}” fields{}",
+                    description.label(),
+                    f.kind,
+                    if caps.field_types.is_empty() {
+                        " (it takes no fields at all)".to_owned()
+                    } else {
+                        format!(" (it places: {})", caps.field_types.join(", "))
+                    }
+                )));
+            }
+            if f.page_rotation != 0 && !caps.rotated_page_fields {
+                return Err(Error::InvalidRequest(format!(
+                    "field {n}: page {} is rotated, and {} can't place fields on rotated pages",
+                    f.page,
+                    description.label()
+                )));
+            }
+        }
+        if self.signers.iter().any(|s| s.order.is_some()) && !caps.signing_order {
+            return Err(Error::InvalidRequest(format!("{} does not support a signing order", description.label())));
+        }
+        if !self.send && !caps.draft {
+            return Err(Error::InvalidRequest(format!("{} can't create drafts", description.label())));
+        }
         Ok(())
     }
 }
@@ -332,6 +460,7 @@ mod tests {
             title: "Agreement".into(),
             send: false,
             signers: vec![Signer { name: "Ada".into(), email: "ada@example.org".into(), order: None }],
+            fields: Vec::new(),
         }
     }
 
