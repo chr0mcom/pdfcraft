@@ -1621,6 +1621,41 @@ pub fn tools() -> Vec<ToolDef> {
             .ro()
             .cmd("ocr.recognize")
             .with(schema(json!({}), &[])),
+        t("sign_request_provider", "Signature-request provider status", "Whether a signature-request provider is set (the PDFCRAFT_SIGNATURE_PROVIDER environment variable names its program; no tool argument can), and, when it is, what it says about itself: name, version and what it can do (cancel, signing order, drafts). Starts the provider program once to ask, only when one is set. With none set nothing runs.")
+            .ro()
+            .cmd("file.signature_requests")
+            .with(schema(json!({}), &[])),
+        t("sign_request_submit", "Request signatures", "File ▸ Request signatures…: send the open document, edits included, to other people for signature through the configured provider. send is required and decides what happens: true invites the signers now (they receive the request from the signing service), false only creates a draft that invites nobody. signers lists each person's name, email and optional signing order (from 1; the same number signs in parallel). Placing signature fields is not part of this: the provider's own service does that. Returns the request (id, state, signers) and remembers it in the list of requests for sign_request_list. A password-protected document is refused. Without a provider set, nothing runs.")
+            .cmd("file.request_signatures")
+            .with(schema(
+                json!({
+                    "doc": doc(),
+                    "send": { "type": "boolean", "description": "true: invite the signers now. false: create a draft that invites nobody. Required, so an invitation is never an accident." },
+                    "signers": { "type": "array", "minItems": 1, "maxItems": 50, "items": { "type": "object", "properties": {
+                        "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+                        "email": { "type": "string", "minLength": 3, "maxLength": 254 },
+                        "order": { "type": "integer", "minimum": 1, "description": "Signing order from 1; signers with the same number sign in parallel. Omit for no order." } },
+                        "required": ["name", "email"], "additionalProperties": false } },
+                    "title": { "type": "string", "maxLength": 200, "description": "The request's title (default: the document's name without .pdf)." },
+                }),
+                &["doc", "send", "signers"],
+            )),
+        t("sign_request_list", "Signature requests", "File ▸ Signature requests…: the requests sent through the configured provider from this computer, with their state (draft, pending, partially_signed, signed, failed, cancelled) and each signer's. With refresh (default true) the provider is asked about every unfinished request first; a request it can't answer for keeps its last state and carries the reason in error. With refresh false nothing is started and the last known states are returned.")
+            .cmd("file.signature_requests")
+            .with(schema(json!({ "refresh": { "type": "boolean", "description": "Ask the provider for the current states first (default true)." } }), &[])),
+        t("sign_request_cancel", "Cancel a signature request", "Withdraw a signature request through the provider, so the signers can no longer sign. A request that is already signed is refused by the provider and stays. Needs the provider's cancel capability (sign_request_provider).")
+            .destructive()
+            .cmd("file.signature_requests")
+            .with(schema(json!({ "id": { "type": "string", "minLength": 1, "maxLength": 256, "description": "The request id from sign_request_submit or sign_request_list." } }), &["id"])),
+        t("sign_request_fetch", "Fetch the signed PDF", "Write the signed PDF of a completed request to out (a new file: an existing one is never replaced). A request that is not signed yet is refused with not_ready. Nothing is opened; use doc_open on out.")
+            .cmd("file.signature_requests")
+            .with(schema(
+                json!({
+                    "id": { "type": "string", "minLength": 1, "maxLength": 256 },
+                    "out": { "type": "string", "description": "Where to write the signed PDF (relative to --root when set); must not exist." },
+                }),
+                &["id", "out"],
+            )),
         t("doc_export_all_images", "Export all images", "Write the images that pages use into a folder (`<name>_Page_<n>_Image_<k>.jpg|png`, n zero-padded to the page count's digits), each once: JPEG images unchanged, others as PNG with their soft mask as alpha. min_size skips images with fewer pixels on their shorter side. Images that can't be decoded yet (JPEG 2000, separations), or past what one export may decode or hold, are listed under skipped, with the reason. Includes unsaved edits.")
             .cmd("export.all_images")
             .with(schema(

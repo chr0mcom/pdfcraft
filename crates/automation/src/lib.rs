@@ -34,6 +34,7 @@ mod print_colour;
 mod printing;
 mod reading;
 mod redact;
+mod signature_requests;
 mod signing;
 mod text_cache;
 mod tools;
@@ -101,6 +102,10 @@ pub struct Automation {
     next_ocr_review: u64,
     /// What object_copy copied, for object_paste into any open document.
     objects_clipboard: Option<pdfcraft_engine::ObjectClipboard>,
+    /// The signature-request provider program set for this session (the environment decides when none).
+    signature_provider: Option<String>,
+    /// Where the list of signature requests is kept (the platform's per-user folder when none).
+    signature_registry: Option<PathBuf>,
 }
 
 impl Default for Automation {
@@ -122,6 +127,8 @@ impl Automation {
             ocr_reviews: HashMap::new(),
             next_ocr_review: 0,
             objects_clipboard: None,
+            signature_provider: None,
+            signature_registry: None,
         }
     }
 
@@ -140,6 +147,14 @@ impl Automation {
     /// are set.
     pub fn with_automation_roots(mut self, roots: Option<Arc<file_access::AutomationRoots>>) -> Self {
         self.roots = roots;
+        self
+    }
+
+    /// Set the signature-request provider program and the file that lists the requests sent through it
+    /// (`None`: the environment variable `PDFCRAFT_SIGNATURE_PROVIDER` and the platform's folder).
+    pub fn with_signature_requests(mut self, provider: Option<String>, registry: Option<PathBuf>) -> Self {
+        self.signature_provider = provider;
+        self.signature_registry = registry;
         self
     }
 

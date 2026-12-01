@@ -206,6 +206,10 @@ pub const COMMANDS: &[CommandSpec] = &[
     c("print.dialog", "Print…", FILE, Some(Shortcut::cmd("P")), Printing, "printer"),
     c("file.properties", "Document properties…", FILE, Some(Shortcut::cmd("D")), Document, "info"),
     c("file.word_count", "Word count…", FILE, None, Copying, "hash"),
+    // Listed in the File menu only while a signature-request provider is set (no menu here, so the
+    // menu check does not expect them with none).
+    c("file.request_signatures", "Request signatures…", None, None, Document, "send"),
+    c("file.signature_requests", "Signature requests…", None, None, Nothing, "list-checks"),
     ct("edit.undo", "Undo", EDIT, Some(Shortcut::cmd("Z")), Undo, "undo"),
     ct("edit.redo", "Redo", EDIT, Some(Shortcut::cmd_shift("Z")), Redo, "redo"),
     c("edit.find", "Find…", EDIT, Some(Shortcut::cmd("F")), Document, "search"),
