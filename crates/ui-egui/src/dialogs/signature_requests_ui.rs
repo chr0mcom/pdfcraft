@@ -1156,4 +1156,43 @@ mod tests {
         assert_eq!(fields.len(), 1);
         assert_eq!(fields[0]["signer"], 0, "Bo is now the only signer, number 0");
     }
+
+    #[test]
+    fn a_rectangle_drawn_with_the_pointer_becomes_a_field_where_it_was_drawn() {
+        let mut s = setup();
+        start_request(&mut s);
+        s.h.get_by_label("Place signature fields…").click();
+        settle(&mut s);
+        let canvas = s.h.get_by_role_and_label(egui::accesskit::Role::Group, "Signature fields").rect();
+        // From a point a quarter across and down the page to one three quarters across and a third of the way down.
+        let at = |fx: f32, fy: f32| canvas.min + egui::vec2(canvas.width() * fx, canvas.height() * fy);
+        let (from, to) = (at(0.25, 0.30), at(0.75, 0.45));
+        s.h.hover_at(from);
+        s.h.run_steps(2);
+        s.h.drag_at(from);
+        s.h.run_steps(2);
+        s.h.hover_at(at(0.5, 0.4));
+        s.h.run_steps(2);
+        s.h.hover_at(to);
+        s.h.run_steps(2);
+        s.h.drop_at(to);
+        settle(&mut s);
+        assert!(shows(&s, "Added a signature field for Ada Example"), "the drawn rectangle became a field");
+        s.h.get_by_label("Back to recipients").click();
+        s.h.run_steps(3);
+        s.h.get_by_label("Send request").click();
+        settle(&mut s);
+
+        let fields = sent_fields(&s);
+        assert_eq!(fields.len(), 1);
+        let r = &fields[0]["rect"];
+        let (x, y, w, h) = (r["x"].as_f64().unwrap(), r["y"].as_f64().unwrap(), r["width"].as_f64().unwrap(), r["height"].as_f64().unwrap());
+        let page = s.h.state().session.signature_request_document(pdfcraft_engine::DocId(1)).unwrap().pages[0].clone();
+        // The field sits where it was drawn, in the protocol's frame: left of centre to right of it, and (y grows
+        // upwards) its top edge above the page's middle, its bottom edge below the top quarter.
+        assert!(x < page.width / 2.0 && x + w > page.width / 2.0, "it spans the page's middle: {r}");
+        assert!(y + h > page.height / 2.0 && y + h < page.height * 0.8, "its top edge is above the middle, drawn a third from the top: {r}");
+        assert!(w > page.width * 0.4 && h > 0.0, "about half the page wide: {r}");
+        assert!(x >= 0.0 && y >= 0.0 && x + w <= page.width + 0.01 && y + h <= page.height + 0.01, "inside the page: {r}");
+    }
 }

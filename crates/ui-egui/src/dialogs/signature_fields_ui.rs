@@ -43,8 +43,6 @@ const STEP: f64 = 1.0;
 const BIG_STEP: f64 = 10.0;
 /// The zoom steps of the page, as factors of the page's own size.
 const ZOOMS: [f32; 9] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0];
-/// The tallest the page area gets before it scrolls, on screen.
-const AREA_HEIGHT: f32 = 380.0;
 
 // ---- editing fields: what a drag, a key or a button does, without a window ------------------------------
 
@@ -253,18 +251,22 @@ pub(crate) fn show(
     // Page, zoom, add and remove.
     let ppp = ui.ctx().pixels_per_point();
     let avail = ui.available_width().max(200.0);
-    let fit = (avail - 24.0) / frame.view_size()[0] as f32;
+    // The page area is about half the window high, and the page fits it whole until the person zooms.
+    let area_height = (ui.ctx().content_rect().height() * 0.5).clamp(300.0, 640.0);
+    let fit = ((avail - 24.0) / frame.view_size()[0] as f32).min((area_height - 12.0) / frame.view_size()[1] as f32);
     let zoom = placement.zoom.unwrap_or(fit).clamp(0.1, 6.0);
     Row::new().show(ui, |ui, _| {
         if pages > 1 && Button::new(tl!("Previous page").to_string()).show(ui).clicked() {
             placement.page = placement.page.saturating_sub(1);
             placement.selected = None;
+            placement.message = None;
         }
         Text::new(crate::i18n::fmt(tl!("Page {page} of {pages}"), &[("page", &(placement.page + 1).to_string()), ("pages", &pages.to_string())]))
             .show(ui);
         if pages > 1 && Button::new(tl!("Next page").to_string()).show(ui).clicked() {
             placement.page = (placement.page + 1).min(pages - 1);
             placement.selected = None;
+            placement.message = None;
         }
         if Button::new(tl!("Zoom out").to_string()).show(ui).clicked() {
             placement.zoom = ZOOMS.iter().rev().copied().find(|z| *z < zoom - 0.01).or(Some(ZOOMS[0]));
@@ -272,7 +274,7 @@ pub(crate) fn show(
         if Button::new(tl!("Zoom in").to_string()).show(ui).clicked() {
             placement.zoom = ZOOMS.iter().copied().find(|z| *z > zoom + 0.01).or(Some(ZOOMS[ZOOMS.len() - 1]));
         }
-        if Button::new(tl!("Fit page to width").to_string()).show(ui).clicked() {
+        if Button::new(tl!("Fit page").to_string()).show(ui).clicked() {
             placement.zoom = None;
         }
     });
@@ -305,7 +307,7 @@ pub(crate) fn show(
 
     // The page.
     let size = vec2((frame.view_size()[0] as f32 * zoom).max(1.0), (frame.view_size()[1] as f32 * zoom).max(1.0));
-    egui::ScrollArea::both().max_height(AREA_HEIGHT).auto_shrink([false, true]).show(ui, |ui| {
+    egui::ScrollArea::both().max_height(area_height).auto_shrink([false, true]).show(ui, |ui| {
         page_canvas(ui, placement, fields, names, document, frame, &kind, turned, zoom, size, ppp);
     });
     out
@@ -403,6 +405,8 @@ struct FieldCanvas<'a> {
     zoom: f64,
     /// A page the provider takes no fields on: shown, not editable.
     turned: bool,
+    /// The fields whose parts `parts` declared this pass: the only ones a part may be read for.
+    declared: Vec<usize>,
 }
 
 impl FieldCanvas<'_> {
@@ -455,8 +459,9 @@ impl Component for FieldCanvas<'_> {
         if !self.turned {
             cx.part(PAGE, rect).sense(Sense::CLICK | Sense::DRAG).cursor(CursorIcon::Crosshair).pointer_only("Add field draws one without dragging");
         }
+        self.declared = self.on_page();
         let view = self.view(rect.min);
-        for i in self.on_page() {
+        for i in self.declared.clone() {
             let [l, t, r, b] = view.protocol_to_screen(&self.fields[i].rect);
             let field = Rect::from_min_max(pos2(l as f32, t as f32), pos2(r as f32, b as f32));
             let part = cx
@@ -481,7 +486,7 @@ impl Component for FieldCanvas<'_> {
         let mut change: Option<(usize, FieldRect)> = None;
         let mut remove_at = None;
         let mut add_rect = None;
-        for i in self.on_page() {
+        for i in self.declared.clone().into_iter().filter(|i| *i < self.fields.len()) {
             // A press selects; a drag moves; the corner resizes.
             match cx.part(FIELD.at(i as u64)).press.phase {
                 PressPhase::Down { .. } => self.placement.selected = Some(i),
@@ -525,7 +530,7 @@ impl Component for FieldCanvas<'_> {
             self.placement.drawing_to = None;
         }
         // Keys, for the field that has the focus.
-        let focused = cx.active_part().and_then(|p| (0..self.fields.len()).find(|i| p == FIELD.at(*i as u64)));
+        let focused = cx.active_part().and_then(|p| self.declared.iter().copied().find(|i| *i < self.fields.len() && p == FIELD.at(*i as u64)));
         if let Some(i) = focused {
             self.placement.selected = Some(i);
         }
@@ -558,7 +563,7 @@ impl Component for FieldCanvas<'_> {
     }
 
     fn access(&self, access: &mut Access, _: &Cx<'_, Self>) {
-        for i in self.on_page() {
+        for i in self.declared.iter().copied().filter(|i| *i < self.fields.len()) {
             let node = access.node(FIELD.at(i as u64), Role::BUTTON);
             node.name = Name::Text(field_label(self.names, self.fields, i));
         }
@@ -582,10 +587,11 @@ impl Component for FieldCanvas<'_> {
                 draw.dashed(&[r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()], dashes, width, colour(signer))
             }
         };
+        let view = self.view(rect.min);
         for i in self.on_page() {
             let field = &self.fields[i];
-            let part = cx.part(FIELD.at(i as u64));
-            let r = part.rect;
+            let [l, t, rr, b] = view.protocol_to_screen(&field.rect);
+            let r = Rect::from_min_max(pos2(l as f32, t as f32), pos2(rr as f32, b as f32));
             let selected = self.placement.selected == Some(i);
             draw.faded(if selected { 0.28 } else { 0.16 }, |d| d.fill(&PaintShape::Rect(r, CornerRadius::ZERO), colour(field.signer)));
             outline(&draw, r, field.signer, if selected { StrokeWidth::Thick } else { StrokeWidth::Medium });
@@ -637,8 +643,9 @@ fn page_canvas(
     let texture = placement.picture(ui.ctx(), document, scale).map(|t| t.id());
     // A field asked to take the focus (just added, or the one next to a removed one) gets it in this pass.
     let wanted = placement.focus.take();
-    let canvas = FieldCanvas { common: Common::new(), placement, fields, names, frame, kind, texture, zoom: f64::from(zoom), turned }
-        .label(tl!("Signature fields"));
+    let canvas =
+        FieldCanvas { common: Common::new(), placement, fields, names, frame, kind, texture, zoom: f64::from(zoom), turned, declared: Vec::new() }
+            .label(tl!("Signature fields"));
     let response = canvas.show_at(ui, area);
     if let Some(i) = wanted {
         craft::ui::runtime::focus::request(ui.ctx(), FocusTarget::Part(response.id, FIELD.at(i as u64)));
