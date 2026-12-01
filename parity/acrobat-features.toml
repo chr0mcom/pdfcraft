@@ -6678,15 +6678,15 @@ notes = "Adobe-hosted list; use OS trust stores and EU Trusted Lists"
 
 [[feature]]
 id = "sign.request-esignatures"
-title = "Request e-signatures (Acrobat Sign)"
+title = "Request signatures from other people (through a provider program)"
 area = "H"
-tier = "N/A"
+tier = "P3"
 milestone = "none"
-status = "na"
-commands = []
-tools = []
-evidence = []
-notes = "Adobe cloud; pluggable provider hook only"
+status = "partial"
+commands = ["file.request_signatures", "file.signature_requests"]
+tools = ["sign_request_provider", "sign_request_submit", "sign_request_list", "sign_request_cancel", "sign_request_fetch"]
+evidence = ["crates/sigrequest/tests/it/main.rs::a_provider_describes_itself_and_the_request_reaches_it_with_the_document_by_path", "crates/sigrequest/tests/it/main.rs::the_signed_file_comes_back_only_when_there_is_one_and_it_is_a_pdf", "crates/automation/tests/it/signature_requests.rs::a_draft_is_created_followed_and_withdrawn", "crates/ui-egui/src/dialogs/signature_requests_ui.rs::recipients_are_typed_sent_and_followed_to_the_signed_copy", "crates/ui-egui/src/dialogs/signature_requests_ui.rs::without_a_provider_the_feature_is_out_of_sight_and_starts_nothing"]
+notes = "Opt-in and off until Preferences ▸ Signature requests names a provider program (PDFCRAFT_SIGNATURE_PROVIDER for the command line and automation). PdfCraft has no network code or credentials: it runs the program as a child process and speaks the JSON protocol of docs/signature-request-providers.md (describe, submit, status, fetch, cancel; time limits and output caps like the Tesseract run). File ▸ Request signatures… (title, recipients with name, email and an optional signing order, send or create a draft) and File ▸ Signature requests… (state, refresh, cancel after confirmation, open the signed PDF); the sent requests are remembered in a local list. Missing: placing signature fields (the provider's service does that), reminders, templates, a legal-level statement (the provider's business)."
 
 [[feature]]
 id = "sign.cloud-signatures"
