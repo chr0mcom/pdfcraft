@@ -29,9 +29,10 @@ use craft::ui::text::TextField;
 use egui::Ui;
 use pdfcraft_engine::signature_requests::{
     DocumentToSend,
-    provider::{self, Description, Provider, Record, Registry, RequestState, Signer, SubmitRequest},
+    provider::{self, Description, Field as SignatureField, Provider, Record, Registry, RequestState, Signer, SubmitRequest},
 };
 
+use super::signature_fields_ui as fields_ui;
 use crate::PdfCraftApp;
 
 /// The most recipient rows the dialog offers (the protocol's limit).
@@ -104,11 +105,13 @@ struct Draft {
     rows: Vec<RecipientRow>,
     /// Create a draft that invites nobody, instead of inviting the signers now.
     draft_only: bool,
+    /// Where each signer signs, in the provider protocol's frame (`signer` indexes `rows`).
+    fields: Vec<SignatureField>,
 }
 
 impl Default for Draft {
     fn default() -> Self {
-        Draft { title: String::new(), rows: vec![RecipientRow::default()], draft_only: false }
+        Draft { title: String::new(), rows: vec![RecipientRow::default()], draft_only: false, fields: Vec::new() }
     }
 }
 
@@ -131,7 +134,13 @@ impl Draft {
             };
             signers.push(Signer { name: row.name.trim().to_owned(), email: row.email.trim().to_owned(), order });
         }
-        let request = SubmitRequest { client_token: token.to_owned(), title: self.title.trim().to_owned(), send: !self.draft_only, signers, fields: Vec::new() };
+        let request = SubmitRequest {
+            client_token: token.to_owned(),
+            title: self.title.trim().to_owned(),
+            send: !self.draft_only,
+            signers,
+            fields: self.fields.clone(),
+        };
         request.validate().map(|()| request).map_err(|e| match e {
             provider::Error::InvalidRequest(message) => message,
             other => other.to_string(),
@@ -165,6 +174,17 @@ pub(crate) struct RequestSignaturesDialog {
     /// token, so a provider can tell a retry from a second request.
     attempt: Option<(String, SubmitRequest)>,
     started: bool,
+    /// Which part of the request the person is working on.
+    step: Step,
+    /// The placement step's state: the page, zoom, selection and the page pictures.
+    placement: fields_ui::Placement,
+}
+
+/// The two parts of the dialog: who signs, and where.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    Recipients,
+    Placement,
 }
 
 impl RequestSignaturesDialog {
@@ -266,6 +286,8 @@ fn recipient_rows(ui: &mut Ui, draft: &mut Draft, ordered: bool) {
     }
     if let Some(i) = remove {
         draft.rows.remove(i);
+        // Its fields go with it, and the later recipients keep theirs.
+        fields_ui::after_removing_signer(&mut draft.fields, i);
     }
     if draft.rows.len() < MAX_ROWS && Button::new(tl!("Add recipient").to_string()).show(ui).clicked() {
         draft.rows.push(RecipientRow::default());
@@ -289,10 +311,16 @@ impl StackDialog for RequestSignaturesDialog {
         let ordered = self.description().is_some_and(|d| d.capabilities.signing_order);
         let can_draft = self.description().is_some_and(|d| d.capabilities.draft);
         let provider_name = self.description().map(|d| d.label().to_owned()).unwrap_or_default();
-        let validity = if ready { self.draft.request("check-token", ordered).map(|_| ()) } else { Ok(()) };
+        let can_place = self.description().is_some_and(|d| !d.capabilities.field_types.is_empty());
+        let validity = match (ready, self.description()) {
+            (true, Some(d)) => self.draft.request("check-token", ordered).and_then(|r| r.check_against(d).map_err(|e| e.to_string())),
+            _ => Ok(()),
+        };
         let ok_label = if self.draft.draft_only { tl!("Create draft") } else { tl!("Send request") };
-        let RequestSignaturesDialog { draft, phase, problem, document, .. } = self;
+        let RequestSignaturesDialog { draft, phase, problem, document, step, placement, .. } = self;
         let mut pressed = false;
+        let mut place_now = false;
+        let mut back = false;
         let mut dialog = FormDialog::new(tl!("Request signatures").to_string(), Bind::bound(&mut *draft))
             .enter_confirms(false)
             .accept_stays_open(true)
@@ -341,6 +369,17 @@ impl StackDialog for RequestSignaturesDialog {
                 });
                 false
             }
+            RequestPhase::Ready(description) if *step == Step::Placement => {
+                Text::new(crate::i18n::fmt(tl!("Provider: {name}"), &[("name", &provider_name)])).shade(Shade::Muted).show(ui);
+                let names: Vec<String> = d.rows.iter().map(|r| r.name.clone()).collect();
+                if fields_ui::show(ui, placement, &mut d.fields, &names, document, description).back {
+                    back = true;
+                }
+                if let Some(warning) = fields_ui::unplaced_notice(&d.fields, &names) {
+                    Notice::new(Tone::Warn, warning).layout(NoticeLayout::Inline).show(ui);
+                }
+                true
+            }
             RequestPhase::Ready(_) => {
                 Text::new(crate::i18n::fmt(tl!("Provider: {name}"), &[("name", &provider_name)])).shade(Shade::Muted).show(ui);
                 Text::new(crate::i18n::fmt(tl!("Document: {name}"), &[("name", &document.name)])).shade(Shade::Muted).show(ui);
@@ -365,13 +404,33 @@ impl StackDialog for RequestSignaturesDialog {
                 if can_draft {
                     Checkbox::new(Bind::bound(&mut d.draft_only)).label(tl!("Only create a draft: don't invite anyone yet").to_string()).show(ui);
                 }
-                Text::new(tl!("Signature fields are placed in the provider's own service, not here.").to_string())
-                    .role(TypeRole::Caption)
-                    .shade(Shade::Muted)
-                    .show(ui);
+                if can_place {
+                    let names: Vec<String> = d.rows.iter().map(|r| r.name.clone()).collect();
+                    let placed = d.fields.len().to_string();
+                    Row::new().show(ui, |ui, _| {
+                        if Button::new(tl!("Place signature fields…").to_string()).show(ui).clicked() {
+                            place_now = true;
+                        }
+                        Text::new(crate::i18n::fmt(tl!("{count} placed"), &[("count", &placed)])).shade(Shade::Muted).show(ui);
+                    });
+                    if let Some(warning) = fields_ui::unplaced_notice(&d.fields, &names) {
+                        Notice::new(Tone::Warn, warning).layout(NoticeLayout::Inline).show(ui);
+                    }
+                } else {
+                    Text::new(tl!("Signature fields are placed in the provider's own service, not here.").to_string())
+                        .role(TypeRole::Caption)
+                        .shade(Shade::Muted)
+                        .show(ui);
+                }
                 true
             }
         });
+        if place_now {
+            self.step = Step::Placement;
+        }
+        if back {
+            self.step = Step::Recipients;
+        }
         if out.picked == Some(0) && ready {
             pressed = true;
         }
@@ -712,6 +771,11 @@ impl PdfCraftApp {
             Err(reason) => return self.notify_error(reason),
         };
         let (queue, _) = queue(self, "signature-request");
+        let renders = JobQueue::new(
+            self.host.jobs_shared().clone(),
+            self.wake.clone(),
+            QueueOptions { lanes: 1, name: "signature-fields", ..QueueOptions::default() },
+        );
         let draft = Draft { title: document.title.clone(), ..Draft::default() };
         let dialog = RequestSignaturesDialog {
             id: dialog_id("request-signatures"),
@@ -725,6 +789,8 @@ impl PdfCraftApp {
             problem: None,
             attempt: None,
             started: false,
+            step: Step::Recipients,
+            placement: fields_ui::Placement::new(renders),
         };
         crate::dialogs::host::open(self, dialog);
     }
@@ -761,7 +827,9 @@ impl PdfCraftApp {
     }
 }
 
-#[cfg(all(test, unix))]
+// The fake provider is a shell script: these tests run where there is a shell.
+#[cfg(test)]
+#[cfg(unix)]
 mod tests {
     use std::sync::Arc;
 
@@ -919,5 +987,173 @@ mod tests {
         settle(&mut s);
         assert_eq!(s.fake.state("req-1").as_deref(), Some("cancelled"));
         assert!(shows(&s, "The request was cancelled"), "the screen says: The request was cancelled");
+    }
+
+    // ---- placing signature fields ----
+
+    /// Opens the dialog over the open document and types one recipient.
+    fn start_request(s: &mut Setup) {
+        let ctx = s.h.ctx.clone();
+        s.h.state_mut().run_command(&ctx, "file.request_signatures");
+        settle(s);
+        type_in(s, "Name 1", "Ada Example");
+        type_in(s, "Email 1", "ada@example.org");
+    }
+
+    fn sent_fields(s: &Setup) -> Vec<serde_json::Value> {
+        let call = s.fake.calls_of("submit").pop().expect("a request was sent");
+        let sent: serde_json::Value = serde_json::from_str(call.trim_start_matches("submit ")).unwrap();
+        sent.get("fields").and_then(|f| f.as_array()).cloned().unwrap_or_default()
+    }
+
+    fn field_node<'a>(s: &'a Setup, label: &'a str) -> egui_kittest::Node<'a> {
+        s.h.get_by_role_and_label(egui::accesskit::Role::Button, label)
+    }
+
+    #[test]
+    fn a_provider_without_field_types_offers_no_placement_and_still_sends() {
+        let mut s = setup();
+        s.fake.set_field_capabilities(&[], false).unwrap();
+        start_request(&mut s);
+        assert!(s.h.query_by_label("Place signature fields…").is_none(), "no placement step for a provider that places nothing");
+        assert!(!shows(&s, "without a visible signature"), "and nothing to warn about");
+        s.h.get_by_label("Send request").click();
+        settle(&mut s);
+        assert_eq!(s.fake.calls_of("submit").len(), 1);
+        assert!(sent_fields(&s).is_empty());
+    }
+
+    #[test]
+    fn the_step_warns_who_signs_without_a_visible_signature_but_does_not_stop_the_request() {
+        let mut s = setup();
+        start_request(&mut s);
+        assert!(shows(&s, "No signature fields are placed: every signer signs without a visible signature."));
+        assert!(!s.h.get_by_label("Send request").accesskit_node().is_disabled(), "a request without fields is allowed");
+        s.h.get_by_label("Send request").click();
+        settle(&mut s);
+        assert!(sent_fields(&s).is_empty());
+    }
+
+    #[test]
+    fn a_field_is_added_moved_by_keys_and_sent_inside_the_page() {
+        let mut s = setup();
+        start_request(&mut s);
+        s.h.get_by_label("Place signature fields…").click();
+        s.h.run_steps(3);
+        assert!(shows(&s, "Page 1 of"), "the page step is open");
+        s.h.get_by_label("Add field").click();
+        settle(&mut s);
+        let label = "Signature field 1 for Ada Example, page 1";
+        assert!(shows(&s, "Added a signature field for Ada Example"), "the change is said in text");
+        let node = field_node(&s, label);
+        assert!(node.accesskit_node().is_focused(), "the new field has the keyboard focus, so arrow keys move it");
+        assert!(!shows(&s, "No signature fields are placed"), "the warning is gone once the only signer has a field");
+
+        // Right and Up move it right and up on the page (the protocol's y grows upwards); Shift takes bigger steps.
+        for _ in 0..3 {
+            s.h.key_press(egui::Key::ArrowRight);
+            s.h.run_steps(2);
+        }
+        s.h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::ArrowUp);
+        s.h.run_steps(2);
+        s.h.key_press_modifiers(egui::Modifiers::ALT, egui::Key::ArrowRight);
+        s.h.run_steps(2);
+        s.h.get_by_label("Back to recipients").click();
+        s.h.run_steps(3);
+        assert!(shows(&s, "1 placed"), "the recipients step counts what was placed");
+        s.h.get_by_label("Send request").click();
+        settle(&mut s);
+
+        let fields = sent_fields(&s);
+        assert_eq!(fields.len(), 1);
+        let f = &fields[0];
+        assert_eq!(
+            (f["signer"].as_u64(), f["type"].as_str(), f["page"].as_u64(), f["page_rotation"].as_u64()),
+            (Some(0), Some("signature"), Some(1), Some(0))
+        );
+        let r = &f["rect"];
+        let (x, y, w, h) = (r["x"].as_f64().unwrap(), r["y"].as_f64().unwrap(), r["width"].as_f64().unwrap(), r["height"].as_f64().unwrap());
+        assert!(w > 0.0 && h > 0.0 && x >= 0.0 && y >= 0.0, "{r}");
+        // Centred to begin with: three steps right and ten up put it right of and above the centre of the page; Alt widened it.
+        let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+        let page = s.h.state().session.signature_request_document(pdfcraft_engine::DocId(1)).unwrap().pages[0].clone();
+        assert!(cx > page.width / 2.0 && cy > page.height / 2.0, "moved right and up: {r} on {page:?}");
+        assert!(x + w <= page.width + 0.01 && y + h <= page.height + 0.01, "inside the page: {r}");
+        assert!(w > 160.0, "Alt+Right made it wider than the default 160: {r}");
+    }
+
+    #[test]
+    fn delete_removes_the_focused_field_and_says_so() {
+        let mut s = setup();
+        start_request(&mut s);
+        s.h.get_by_label("Place signature fields…").click();
+        s.h.run_steps(3);
+        s.h.get_by_label("Add field").click();
+        settle(&mut s);
+        s.h.key_press(egui::Key::Delete);
+        s.h.run_steps(3);
+        assert!(
+            s.h.query_by_role_and_label(egui::accesskit::Role::Button, "Signature field 1 for Ada Example, page 1").is_none(),
+            "the field is gone"
+        );
+        assert!(shows(&s, "Removed a field of Ada Example on page 1."), "and the removal is said");
+        s.h.get_by_label("Back to recipients").click();
+        s.h.run_steps(3);
+        s.h.get_by_label("Send request").click();
+        settle(&mut s);
+        assert!(sent_fields(&s).is_empty());
+    }
+
+    #[test]
+    fn a_turned_page_takes_no_field_from_a_provider_that_cannot_place_there_and_says_why() {
+        let mut s = setup();
+        let turned = pdfcraft_testkit::Pdf::new()
+            .obj("<< /Type /Catalog /Pages 2 0 R >>")
+            .obj("<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
+            .obj("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 300] /Rotate 90 >>")
+            .build();
+        let ctx = s.h.ctx.clone();
+        s.h.state_mut().open_bytes(&ctx, "turned.pdf", None, turned).unwrap();
+        start_request(&mut s);
+        s.h.get_by_label("Place signature fields…").click();
+        s.h.run_steps(3);
+        assert!(shows(&s, "This page is turned. Fake service can't place signature fields on turned pages"), "the step says why");
+        s.h.get_by_label("Add field").click();
+        settle(&mut s);
+        assert!(!shows(&s, "Added a signature field"), "nothing was added behind the notice");
+        s.h.get_by_label("Back to recipients").click();
+        s.h.run_steps(3);
+        s.h.get_by_label("Send request").click();
+        settle(&mut s);
+        assert!(sent_fields(&s).is_empty());
+    }
+
+    #[test]
+    fn removing_a_recipient_takes_its_fields_along() {
+        let mut s = setup();
+        start_request(&mut s);
+        s.h.get_by_label("Add recipient").click();
+        s.h.run_steps(2);
+        type_in(&mut s, "Name 2", "Bo Example");
+        type_in(&mut s, "Email 2", "bo@example.org");
+        s.h.get_by_label("Place signature fields…").click();
+        s.h.run_steps(3);
+        s.h.get_by_label("Add field").click();
+        settle(&mut s);
+        s.h.get_by_label("Next signer").click();
+        s.h.run_steps(2);
+        s.h.get_by_label("Add field").click();
+        settle(&mut s);
+        assert!(!shows(&s, "No signature field is placed"), "both signers have a field");
+        s.h.get_by_label("Back to recipients").click();
+        s.h.run_steps(3);
+        s.h.get_by_label("Remove recipient 1").click();
+        s.h.run_steps(3);
+        assert!(shows(&s, "1 placed"), "only Bo's field is left");
+        s.h.get_by_label("Send request").click();
+        settle(&mut s);
+        let fields = sent_fields(&s);
+        assert_eq!(fields.len(), 1);
+        assert_eq!(fields[0]["signer"], 0, "Bo is now the only signer, number 0");
     }
 }
