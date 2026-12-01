@@ -235,6 +235,14 @@ fn every_registered_command_is_implemented() {
                 assert!(app.views[0].view_history(false));
             }
         }
+        // Signature requests exist only once a provider program is set; with none, the commands refuse and no
+        // dialog opens. The path need not exist: opening the dialog starts nothing until the program is usable.
+        if matches!(spec.id, "file.request_signatures" | "file.signature_requests") {
+            if std::env::var_os("PDFCRAFT_SIGNATURE_PROVIDER").is_none() {
+                assert!(!app.execute(&egui::Context::default(), spec.id), "{} runs with no provider set", spec.id);
+            }
+            app.set_option(&egui::Context::default(), "signature_provider", "/nonexistent/signature-provider").unwrap();
+        }
         assert!(app.execute(&egui::Context::default(), spec.id), "{} is registered but not implemented (or wrongly disabled)", spec.id);
     }
 }

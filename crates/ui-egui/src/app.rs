@@ -487,6 +487,8 @@ impl PdfCraftApp {
             control_epoch: 0,
             bookmark_clipboard: None,
             word_count_options: Default::default(),
+            signature_provider: String::new(),
+            signature_registry_file: None,
             printer_marks_draft: Default::default(),
             convert_colours_draft: Default::default(),
             hairlines_draft: Default::default(),

@@ -45,6 +45,10 @@ impl PdfCraftApp {
             ("show_page_edge_shadows", _) => {
                 self.show_page_edge_shadows = value.parse::<bool>().map_err(|_| "show_page_edge_shadows must be true or false")?;
             }
+            ("signature_provider", _) => {
+                // The program path of Preferences ▸ Signature requests; empty turns the feature off.
+                self.signature_provider = value.trim().chars().take(4096).collect();
+            }
             ("update_check_at_start", _) => {
                 self.update_check_at_start = value.parse::<bool>().map_err(|_| "update_check_at_start must be true or false")?;
             }

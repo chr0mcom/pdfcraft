@@ -243,6 +243,7 @@ impl PdfCraftApp {
             custom_stamps: json_text(&stamps_ui::encode(&self.custom_stamps)),
             actions: json_text(&actions_ui::encode(&self.custom_actions)),
             javascript: Some(self.session.javascript()),
+            request_provider: Some(self.signature_provider.clone()),
         };
         // PLAN: assumed app fields `dock`, `rail_side`, `recent_view`, `recent_sort` (chrome-w13, chrome-w16)
         let dock = settings::Dock { dock: json_text(&*self.dock), rail_side: name_of(&self.rail_side) };
@@ -634,6 +635,9 @@ impl PdfCraftApp {
         }
         if let Some(on) = s.javascript {
             self.session.set_javascript(on);
+        }
+        if let Some(program) = &s.request_provider {
+            self.signature_provider = program.chars().take(4096).collect::<String>().trim().to_owned();
         }
         if let Some(pems) = &s.trusted {
             let certs = pems.iter().filter_map(|p| pdfcraft_engine::sign::x509::load_certificates(p.as_bytes()).ok()).flatten().collect();

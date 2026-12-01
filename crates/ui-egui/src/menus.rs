@@ -350,6 +350,11 @@ impl PdfCraftApp {
                 };
                 nodes.push(node);
                 match after.as_str() {
+                    // Signature requests are listed only while a provider is set.
+                    "file.word_count" if self.signature_provider_set() => {
+                        nodes.push(self.menu_item("file.request_signatures", None, mac));
+                        nodes.push(self.menu_item("file.signature_requests", None, mac));
+                    }
                     "page.combine" => nodes.push(Node::submenu(tl!("Create"), list(CREATE, &mut used))),
                     "optimize.advanced" => {
                         nodes.push(Node::submenu(tl!("Export"), list(EXPORT, &mut used)));

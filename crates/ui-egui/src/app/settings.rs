@@ -160,6 +160,8 @@ pub struct Signature {
     /// JSON text: the custom actions.
     pub actions: Option<String>,
     pub javascript: Option<bool>,
+    /// The signature-request provider program (absent or empty: none).
+    pub request_provider: Option<String>,
 }
 
 impl Signature {
@@ -712,6 +714,8 @@ pub fn import_json(text: &str) -> (PdfCraftSettings, Vec<SectionError>) {
             custom_stamps: r.text("custom_stamps"),
             actions: r.text("actions"),
             javascript: r.bool("javascript"),
+            // The last release had no signature requests.
+            request_provider: None,
         }
     };
 

@@ -29,6 +29,9 @@ use crate::state::Mode;
 use crate::ui_scale;
 use crate::units::Unit;
 
+/// The longest provider program path taken from the Preferences box.
+const MAX_PROVIDER_PATH_CHARS: usize = 4096;
+
 /// What the open Preferences window keeps between passes; `PdfCraftApp::preferences` holds it while
 /// the window is open.
 pub struct PreferencesSession {
@@ -92,6 +95,8 @@ struct PrefsDraft {
     date_format: String,
     date_language: Option<String>,
     javascript: bool,
+    /// The signature-request provider program (empty: none).
+    signature_provider: String,
 }
 
 impl PrefsDraft {
@@ -129,6 +134,7 @@ impl PrefsDraft {
             date_format: app.session.date_format().to_string(),
             date_language: app.session.date_language().map(str::to_string),
             javascript: app.session.javascript(),
+            signature_provider: app.signature_provider.clone(),
         }
     }
 
@@ -171,6 +177,7 @@ impl PrefsDraft {
             date_format: engine.date_format().to_string(),
             date_language: engine.date_language().map(str::to_string),
             javascript: engine.javascript(),
+            signature_provider: String::new(),
         }
     }
 }
@@ -247,6 +254,8 @@ struct Texts {
     unwritable: String,
     date_help: String,
     date_custom_id: &'static str,
+    /// The help under the signature-request provider box, with what is wrong with the path when something is.
+    signature_help: String,
 }
 
 impl Texts {
@@ -282,8 +291,23 @@ impl Texts {
                 &[("escape", "\\")],
             ),
             date_custom_id: "custom",
+            signature_help: signature_provider_help(&draft.signature_provider),
         }
     }
+}
+
+/// The help under the provider box: what it is, and what is wrong with the path typed, if anything.
+fn signature_provider_help(program: &str) -> String {
+    let mut help = tl!(
+        "The full path of a signature-request provider program. PdfCraft starts it only when you request signatures or open Signature requests, and sends it the recipients and the document. Leave empty to turn the feature off."
+    )
+    .to_string();
+    if !program.trim().is_empty()
+        && let Err(why) = pdfcraft_engine::signature_requests::provider::Provider::new(std::path::PathBuf::from(program.trim()))
+    {
+        help = format!("{why}\n{help}");
+    }
+    help
 }
 
 /// The id a choice row reports for the "no value" option of the date language and the interface size.
@@ -414,7 +438,15 @@ fn date_language_picker_name(ctx: &egui::Context, l: &pdfcraft_engine::dates::Da
 
 impl PreferencesModel for Prefs<'_> {
     fn pages(&self) -> Vec<PageSpec<'_>> {
-        vec![self.general_page(), self.appearance_page(), self.documents_page(), self.comment_page(), self.fill_sign_page(), self.javascript_page()]
+        vec![
+            self.general_page(),
+            self.appearance_page(),
+            self.documents_page(),
+            self.comment_page(),
+            self.fill_sign_page(),
+            self.signature_requests_page(),
+            self.javascript_page(),
+        ]
     }
 
     fn set(&mut self, key: &str, value: PrefValue) {
@@ -496,6 +528,7 @@ impl PreferencesModel for Prefs<'_> {
             }
             ("fill.date_language", PrefValue::Choice(id)) => d.date_language = (id != FOLLOW_ID).then_some(id),
             ("javascript.enable", PrefValue::Bool(v)) => d.javascript = v,
+            ("signature.provider", PrefValue::Text(v)) => d.signature_provider = v.chars().take(MAX_PROVIDER_PATH_CHARS).collect(),
             _ => {}
         }
     }
@@ -589,6 +622,7 @@ impl PreferencesModel for Prefs<'_> {
                 d.date_language = fresh.date_language;
             }
             "javascript" => d.javascript = fresh.javascript,
+            "signature" => d.signature_provider = fresh.signature_provider,
             _ => {}
         }
     }
@@ -664,6 +698,7 @@ impl PreferencesDraft for Prefs<'_> {
         self.app.ask_to_lock_signatures = d.ask_to_lock_signatures;
 
         self.app.session.set_javascript(d.javascript);
+        self.app.signature_provider = d.signature_provider.trim().to_owned();
         self.app.apply_selection(std::mem::take(&mut *self.selection));
 
         let defaults = self.app.view_defaults;
@@ -836,6 +871,14 @@ impl Prefs<'_> {
             RowSpec::new("fill.date_language", tl!("Language"), RowKind::choice(language, languages)).keywords(tl!("Date format")),
         ];
         PageSpec::new("fill", tl!("Fill & Sign"), rows)
+    }
+
+    /// The program that sends signature requests. Unset, the feature is out of sight; nothing runs
+    /// until a request is made or the overview is opened.
+    fn signature_requests_page(&self) -> PageSpec<'_> {
+        let program = self.draft.signature_provider.as_str();
+        let rows = vec![RowSpec::new("signature.provider", tl!("Provider program"), RowKind::Text(program)).help(self.texts.signature_help.as_str())];
+        PageSpec::new("signature", tl!("Signature requests"), rows)
     }
 
     fn javascript_page(&self) -> PageSpec<'_> {

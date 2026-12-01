@@ -24,6 +24,7 @@ pub(super) mod protect;
 pub(crate) mod rename_ui;
 pub(crate) mod shortcuts;
 pub(crate) mod signature;
+pub(crate) mod signature_requests_ui;
 pub(super) mod standards_ui;
 pub(crate) mod summarize;
 pub(super) mod word_count_ui;

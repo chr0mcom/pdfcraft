@@ -691,6 +691,11 @@ pub struct PdfCraftApp {
     pub bookmark_clipboard: Option<Vec<pdfcraft_engine::OutlineNode>>,
     /// Word Count's options, kept between showings.
     pub(crate) word_count_options: word_count_ui::WordCountOptions,
+    /// The program that sends signature requests, as the user set it in Preferences (empty: none, and
+    /// the feature stays out of sight). `PDFCRAFT_SIGNATURE_PROVIDER` stands in when this is empty.
+    pub(crate) signature_provider: String,
+    /// Keeps the list of signature requests in this file instead of the per-user data folder (tests).
+    pub(crate) signature_registry_file: Option<std::path::PathBuf>,
     pub printer_marks_draft: printer_marks_ui::PrinterMarksDraft,
     pub convert_colours_draft: convert_colours_ui::ConvertColoursDraft,
     pub hairlines_draft: hairlines_ui::HairlinesDraft,
