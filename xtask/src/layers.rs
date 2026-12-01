@@ -60,6 +60,7 @@ pub const TABLE: &[(&str, Class)] = &[
     ("audit", Class::Layer(4)),
     ("xfdf", Class::Layer(4)),
     ("sign", Class::Layer(4)),
+    ("sigrequest", Class::Layer(4)),
     ("ocr", Class::Layer(4)),
     ("create", Class::Layer(4)),
     ("export", Class::Layer(4)),

@@ -6666,6 +6666,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "pdfcraft-sigrequest"
+version = "0.23.1"
+dependencies = [
+ "pdfcraft-testkit",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "pdfcraft-testkit"
 version = "0.23.1"
 
